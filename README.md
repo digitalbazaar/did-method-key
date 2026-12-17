@@ -132,6 +132,27 @@ didKeyDriverMultikey.use({
 });
 ```
 
+To support ML-DSA keys, register `ukC` for ML-DSA-44, `ukS` for ML-DSA-65, or
+`uki` for ML-DSA-87. `MldsaMultikey.from()` takes a `key` option, so it must be
+wrapped:
+
+```js
+import * as MldsaMultikey from '@digitalbazaar/mldsa-multikey';
+import {driver} from '@digitalbazaar/did-method-key';
+
+const didKeyDriverMldsa = driver();
+
+didKeyDriverMldsa.use({
+  multibaseMultikeyHeader: 'ukS',
+  fromMultibase: ({publicKeyMultibase}) =>
+    MldsaMultikey.from({key: {publicKeyMultibase}})
+});
+```
+
+The verification method ID for an ML-DSA `did:key` DID always uses the fragment
+`#vm`, e.g., `did:key:ukS...#vm`, as required by the
+[`did:key` specification](https://w3c-ccg.github.io/did-key-spec/#signature-method-creation-algorithm).
+
 ### `createFromMultibase()`
 
 This utility function can be used to adapt legacy verification suites such as

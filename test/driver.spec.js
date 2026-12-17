@@ -1,14 +1,16 @@
 /*!
- * Copyright (c) 2019-2024 Digital Bazaar, Inc. All rights reserved.
+ * Copyright (c) 2019-2026 Digital Bazaar, Inc. All rights reserved.
  */
 import * as Bls12381Multikey from '@digitalbazaar/bls12-381-multikey';
 import * as EcdsaMultikey from '@digitalbazaar/ecdsa-multikey';
+import * as MldsaMultikey from '@digitalbazaar/mldsa-multikey';
 import {createFromMultibase, driver} from '../lib/index.js';
 import chai from 'chai';
 import {Ed25519VerificationKey2018} from
   '@digitalbazaar/ed25519-verification-key-2018';
 import {Ed25519VerificationKey2020} from
   '@digitalbazaar/ed25519-verification-key-2020';
+import {mldsaTestVectors} from './mock-data.js';
 import {
   X25519KeyAgreementKey2019
 } from '@digitalbazaar/x25519-key-agreement-key-2019';
@@ -634,4 +636,151 @@ describe('did:key method driver', () => {
       expect(didKeyDriver.method).to.equal('key');
     });
   });
+
+  describe('ML-DSA', () => {
+    for(const vector of mldsaTestVectors) {
+      const {algorithm, multibaseMultikeyHeader, did} = vector;
+      const publicKeyMultibase = did.slice('did:key:'.length);
+      const keyId = `${did}#vm`;
+
+      describe(algorithm, () => {
+        let mldsaDriver;
+        beforeEach(() => {
+          mldsaDriver = driver();
+          mldsaDriver.use({multibaseMultikeyHeader, fromMultibase});
+        });
+
+        it('should get the DID Document', async () => {
+          const didDocument = await mldsaDriver.get({did});
+          expect(didDocument).to.eql({
+            '@context': [
+              'https://www.w3.org/ns/did/v1',
+              'https://w3id.org/security/multikey/v1'
+            ],
+            id: did,
+            verificationMethod: [{
+              id: keyId,
+              type: 'Multikey',
+              controller: did,
+              publicKeyMultibase
+            }],
+            authentication: [keyId],
+            assertionMethod: [keyId],
+            capabilityDelegation: [keyId],
+            capabilityInvocation: [keyId]
+          });
+        });
+
+        it('should resolve the "#vm" verification method', async () => {
+          const key = await mldsaDriver.get({url: keyId});
+          expect(key).to.eql({
+            '@context': 'https://w3id.org/security/multikey/v1',
+            id: keyId,
+            type: 'Multikey',
+            controller: did,
+            publicKeyMultibase
+          });
+        });
+
+        for(const fragment of [publicKeyMultibase, 'zQmInvalid', 'VM']) {
+          const label = fragment === publicKeyMultibase ?
+            'publicKeyMultibase' : fragment;
+          it(`should fail to resolve fragment "#${label}"`, async () => {
+            let result;
+            let error;
+            try {
+              result = await mldsaDriver.get({url: `${did}#${fragment}`});
+            } catch(e) {
+              error = e;
+            }
+            expect(result).to.not.exist;
+            expect(error).to.exist;
+            expect(error.message).to.equal(
+              'Verification method not found; the only fragment supported ' +
+              'for this "did:key" type is "#vm".');
+          });
+        }
+
+        // generate several keys because the fourth character of
+        // `publicKeyMultibase` varies by key
+        it('should round trip generated keys', async () => {
+          for(let i = 0; i < 20; ++i) {
+            const verificationKeyPair =
+              await MldsaMultikey.generate({algorithm});
+            const {
+              didDocument, keyPairs, methodFor
+            } = await mldsaDriver.fromKeyPair({verificationKeyPair});
+            const {id} = didDocument;
+            expect(id).to.equal(
+              `did:key:${verificationKeyPair.publicKeyMultibase}`);
+            const keyPair = methodFor({purpose: 'assertionMethod'});
+            expect(keyPair.id).to.equal(`${id}#vm`);
+            expect(keyPair.controller).to.equal(id);
+            expect([...keyPairs.keys()]).to.eql([`${id}#vm`]);
+            expect(await mldsaDriver.get({did: id})).to.eql(didDocument);
+          }
+        });
+
+        it('should convert a public key to a DID Document', async () => {
+          const publicKeyDescription =
+            await fromMultibase({publicKeyMultibase});
+          const {didDocument} = await mldsaDriver.publicKeyToDidDoc({
+            publicKeyDescription
+          });
+          expect(didDocument).to.eql(await mldsaDriver.get({did}));
+        });
+
+        it('should fail if the key type is not registered', async () => {
+          let error;
+          try {
+            await didKeyDriver.get({did});
+          } catch(e) {
+            error = e;
+          }
+          expect(error).to.exist;
+          expect(error.message).to.equal(
+            'Unsupported "multibaseMultikeyHeader", ' +
+            `"${multibaseMultikeyHeader}".`);
+        });
+      });
+    }
+
+    it('should only match registered ML-DSA key types', async () => {
+      const [mldsa44, mldsa65] = mldsaTestVectors;
+      const mldsa65Driver = driver();
+      mldsa65Driver.use({
+        multibaseMultikeyHeader: mldsa65.multibaseMultikeyHeader,
+        fromMultibase
+      });
+      let error;
+      try {
+        await mldsa65Driver.get({did: mldsa44.did});
+      } catch(e) {
+        error = e;
+      }
+      expect(error).to.exist;
+      expect(error.message).to.equal(
+        'Unsupported "multibaseMultikeyHeader", "ukC".');
+    });
+
+    it('should fail on malformed base64url keys', async () => {
+      const mldsaDriver = driver();
+      mldsaDriver.use({multibaseMultikeyHeader: 'ukC', fromMultibase});
+      for(const value of ['u', 'uk', 'ukCA', 'ukC*Q', 'uAAAA']) {
+        let error;
+        try {
+          await mldsaDriver.get({did: `did:key:${value}`});
+        } catch(e) {
+          error = e;
+        }
+        expect(error, value).to.exist;
+        expect(error.message, value).to.include(
+          'Unsupported "multibaseMultikeyHeader"');
+      }
+    });
+  });
 });
+
+async function fromMultibase({publicKeyMultibase}) {
+  return MldsaMultikey.from({key: {publicKeyMultibase}});
+}

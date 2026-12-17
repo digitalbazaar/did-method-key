@@ -1,5 +1,12 @@
 # did:key driver ChangeLog
 
+## 5.4.0 - 2026-12-dd
+
+### Added
+- Add support for ML-DSA-44, ML-DSA-65, and ML-DSA-87 multikeys. Register them
+  with `use()` using the headers `ukC`, `ukS`, and `uki`. Their verification
+  method IDs use the fragment `#vm`, per the `did:key` specification.
+
 ## 5.3.0 - 2025-09-21
 
 ### Changed
